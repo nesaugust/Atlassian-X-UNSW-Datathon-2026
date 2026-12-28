@@ -6,7 +6,6 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-
 OUTPUT_DIR = Path(__file__).parent / "outputs"
 
 ATLASSIAN_BLUE = "#0C66E4"
