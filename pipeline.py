@@ -17,6 +17,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
+from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
@@ -31,10 +32,9 @@ from sklearn.metrics import (
     recall_score,
     roc_auc_score,
 )
-from sklearn.model_selection import GroupShuffleSplit
+from sklearn.model_selection import GroupKFold, GroupShuffleSplit, cross_val_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-
 
 RANDOM_STATE = 42
 TARGET = "At Risk"
@@ -255,15 +255,6 @@ def save_eda(joined: pd.DataFrame, output_dir: Path) -> None:
     fig.savefig(output_dir / "eda_overview.png", dpi=180, bbox_inches="tight")
     plt.close(fig)
 
-    monthly = joined[[TARGET, "Customer ID", "Product Purchased"]].merge(
-        # Rebuilt later from source is unnecessary; trend features already show direction.
-        joined[["Ticket ID", "Session Trend per Month"]],
-        left_index=True,
-        right_index=True,
-        how="left",
-    )
-    del monthly  # Explicitly avoid a misleading pseudo-time-series chart.
-
 
 def make_preprocessor() -> ColumnTransformer:
     numeric = Pipeline(
@@ -284,6 +275,19 @@ def make_preprocessor() -> ColumnTransformer:
             ("categorical", categorical, CATEGORICAL_FEATURES),
         ]
     )
+
+
+def cross_validated_auc(model: Pipeline, joined: pd.DataFrame) -> dict:
+    """ROC AUC over five customer-grouped folds: one split could be luck."""
+    scores = cross_val_score(
+        model,
+        joined[CATEGORICAL_FEATURES + NUMERIC_FEATURES],
+        joined[TARGET],
+        groups=joined["Customer ID"],
+        cv=GroupKFold(5),
+        scoring="roc_auc",
+    )
+    return {"CV ROC AUC Mean": scores.mean(), "CV ROC AUC SD": scores.std()}
 
 
 def evaluate_model(name: str, model: Pipeline, X_test: pd.DataFrame, y_test: pd.Series) -> dict:
@@ -335,7 +339,9 @@ def train_models(joined: pd.DataFrame, output_dir: Path) -> tuple[Pipeline, pd.D
         model = Pipeline([("preprocessor", make_preprocessor()), ("classifier", estimator)])
         model.fit(X_train, y_train)
         fitted[name] = model
-        metrics.append(evaluate_model(name, model, X_test, y_test))
+        metrics.append(
+            {**evaluate_model(name, model, X_test, y_test), **cross_validated_auc(clone(model), joined)}
+        )
 
     metric_frame = pd.DataFrame(metrics).sort_values("ROC AUC", ascending=False)
     metric_frame.to_csv(output_dir / "model_metrics.csv", index=False)

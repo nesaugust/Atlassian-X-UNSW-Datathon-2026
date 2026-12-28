@@ -1,84 +1,83 @@
-# Atlassian Customer Support Early-Warning Prototype
+# Customer Support Early Warning
 
-This project joins customer support, customer profile and product usage data; performs EDA; trains leakage-aware classification models; scores support priorities; and serves an executive Streamlit dashboard.
+A prototype for the UNSW DataSoc × Atlassian Datathon 2026 that joins support, customer and product-usage data, and tests whether cancellation and refund requests can be spotted early.
 
-The model target is a **cancellation/refund request proxy**. It is not confirmed churn.
+[Live dashboard](https://atlassian-x-unsw-datathon-2026-sq7nrw5yf4opcywsfajzs7.streamlit.app/) · Python, pandas, scikit-learn, Streamlit
 
-## Project structure
+![Dashboard](dashboard.png)
+
+**Result in one line:** the available data does **not** predict these requests (ROC-AUC about 0.51, where 0.50 is guessing). The useful output is the joined data, a working review process, and a list of what to collect next.
+
+## 1. The problem
+
+Support teams usually learn that a customer is unhappy when the cancellation request arrives.
+
+**Question:** do a customer's profile and product usage reveal a cancellation or refund request before it is made?
+
+The target is a *request*, not confirmed churn. The data does not say who actually left.
+
+## 2. The data
+
+The datathon supplied three files:
+
+| File | Rows | Content |
+|---|---:|---|
+| `customer_support_tickets.csv` | 8,469 | Ticket type, status, channel, satisfaction |
+| `customers.csv` | 8,320 | Industry, region, company size, plan |
+| `product_usage.csv` | 42,210 | Monthly sessions, active days and actions per product |
+
+Cancellation and refund requests make up 40.7% of tickets.
+
+## 3. Data cleaning
+
+- **Joining:** tickets have no customer ID, so they are matched by email, which is unique per customer.
+- **Usage:** monthly rows are summarised to one row per customer and product before joining. Joining them directly would have multiplied tickets.
+- **Impossible times:** 1,365 tickets were "resolved" before the first response. Their durations are marked invalid, not made positive.
+- **Privacy:** names and emails are left out of the dashboard file.
+
+## 4. Data validation
+
+`pipeline.py` stops if a required column is missing or a customer or ticket ID repeats, and enforces the expected relationship on every join. All ticket emails and usage records match a customer, and the joined table still has 8,469 tickets. Results are saved to `outputs/data_quality_report.json`.
+
+Satisfaction score, resolution time and ticket type are not model inputs, because they are only known once the ticket has been handled.
+
+## 5. Modelling
+
+Customers are kept entirely in training or testing, so the model cannot recognise someone it has already seen.
+
+| Model | ROC-AUC, held-out customers | ROC-AUC, 5-fold mean ± SD | Accuracy |
+|---|---:|---:|---:|
+| Logistic Regression | 0.514 | 0.506 ± 0.016 | 50.1% |
+| Random Forest | 0.496 | 0.488 ± 0.006 | 54.0% |
+| Always predict "no request" | 0.500 | 0.500 | 58.5% |
+
+**What this means**
+
+- Neither model beats a simple guess, and cross-validation confirms it was not an unlucky split.
+- The scores should not decide how any customer is treated.
+- Better inputs are needed before better models: ticket text, renewal dates, earlier tickets, contract value and actual cancellations.
+
+## 6. The final product
+
+A Streamlit dashboard that shows how a support team would work with a review queue once the data supports one. It has an executive overview, a filterable ticket list with observed usage signals and suggested actions, and a page on model limits. Tiers rank tickets for review; they are not probabilities.
+
+## Run it
+
+```bash
+pip install -r requirements.txt
+python pipeline.py --data-dir data --output-dir outputs
+streamlit run app.py
+python -m pytest            # needs: pip install pytest
+```
+
+GitHub Actions rebuilds the outputs and runs the tests on every push.
 
 ```text
-atlassian_datathon_project/
-├── app.py
-├── pipeline.py
-├── requirements.txt
-├── data/
-│   ├── customer_support_tickets.csv
-│   ├── customers.csv
-│   └── product_usage.csv
-└── outputs/                  # created by pipeline.py
+data/           datathon files
+pipeline.py     validation, joins, features, models, scoring
+app.py          dashboard
+outputs/        quality report, metrics, scored tickets
+tests/          join, leakage and dashboard tests
 ```
 
-## Set up
-
-```bash
-python -m venv .venv
-```
-
-Windows:
-
-```bash
-.venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-macOS/Linux:
-
-```bash
-source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-## Run the analysis and modelling pipeline
-
-```bash
-python pipeline.py --data-dir data --output-dir outputs
-```
-
-Generated outputs include:
-
-- `analysis_dataset.csv`: ticket-level joined table
-- `data_quality_report.json`: join and source checks
-- `eda_segment_summary.csv`: segment-level EDA
-- `eda_overview.png`: presentation-ready overview chart
-- `model_metrics.csv`: held-out performance
-- `feature_importance.csv`: model signals
-- `risk_model.joblib`: fitted pipeline
-- `scored_tickets.csv`: de-identified dashboard data and actions
-
-## Launch the dashboard
-
-```bash
-streamlit run app.py
-```
-
-## Analytical choices
-
-- Tickets are joined to customers by unique customer email because tickets have no Customer ID.
-- Monthly usage is aggregated to `Customer ID + Product` before joining to avoid multiplying ticket rows.
-- Train/test splitting is grouped by Customer ID to prevent the same customer appearing in both sets.
-- Personally identifying names and emails are excluded from the dashboard export.
-- Satisfaction and ticket-resolution outcomes are excluded from model inputs because they are not known before support handling.
-- Negative resolution durations are marked invalid rather than silently converted.
-
-## Datathon interpretation
-
-Present the dashboard as a prototype that answers:
-
-1. Which customers should support teams review first?
-2. What observable signals caused the prioritisation?
-3. What action should the team take?
-4. What additional outcome data is needed before production deployment?
-
-Do not overstate performance. If the held-out ROC AUC is close to 0.5, the responsible conclusion is that the supplied pre-ticket features do not reliably predict cancellation/refund requests. Recommend collecting ticket text, renewal outcomes, subscription value, prior support history and longer usage history, then validate through a controlled pilot.
-
-For the supplied files, the best held-out ROC AUC is approximately **0.514**. Logistic regression accuracy is about **50.1%**, below the approximately **58.5%** majority-class baseline in the held-out customer groups. The balanced class weighting deliberately trades raw accuracy for detection of the positive class, but ROC AUC confirms that the available predictors contain little separative signal. Therefore the included review queue is an exploratory workflow prototype, not a deployable automated decision system.
+**Author:** Agnes Jeni Makay · [LinkedIn](https://www.linkedin.com/in/agnes-makay) · [Portfolio](https://nesaugust.github.io/)
